@@ -19,6 +19,9 @@ package com.google.ai.edge.gallery.ui.llmchat
 import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
+import com.google.ai.edge.gallery.R
+import com.google.ai.edge.gallery.BuildConfig
+import com.google.ai.edge.gallery.data.LocalModelImport
 import com.google.ai.edge.gallery.common.ImageUtils
 import com.google.ai.edge.gallery.common.cleanUpMediapipeTaskErrorMessage
 import com.google.ai.edge.gallery.common.metrics.InferenceStatus
@@ -52,6 +55,7 @@ import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.ExperimentalApi
 import com.google.ai.edge.litertlm.ExperimentalFlags
+import com.google.ai.edge.litertlm.LogSeverity
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.MessageCallback
 import com.google.ai.edge.litertlm.ModelInfo
@@ -196,11 +200,21 @@ object LlmChatModelHelper : LlmModelHelper {
     createInitialConversation: ((Engine) -> Conversation)?,
   ): String? {
     model.markInitializationStarted()
+    val medGemma = LocalModelImport.isMedGemma(model.downloadInfo.downloadFileName)
+    // Set before the metadata probe, which also loads the native library.
+    try {
+      Engine.setNativeMinLogSeverity(LogSeverity.INFINITY)
+    } catch (e: LinkageError) {
+      val message = context.getString(R.string.medgemma_runtime_error)
+      Log.println(Log.ERROR, "MedGemmaLocal", "init_failed reason=jni")
+      model.markInitializationFailed(message)
+      return message
+    }
     // Prepare options.
     val maxTokens =
       model.getIntConfigValue(key = ConfigKeys.MAX_TOKENS, defaultValue = DEFAULT_MAX_TOKEN)
     val visionBackend =
-      when (model.currentVisionAccelerator) {
+      when (if (medGemma) Accelerator.CPU else model.currentVisionAccelerator) {
         Accelerator.CPU -> Backend.CPU()
         Accelerator.GPU -> Backend.GPU()
         Accelerator.NPU -> Backend.NPU(nativeLibraryDir = context.applicationInfo.nativeLibraryDir)
@@ -210,7 +224,7 @@ object LlmChatModelHelper : LlmModelHelper {
     val shouldEnableImage = supportImage
     val shouldEnableAudio = supportAudio
     val preferredBackend =
-      when (model.currentAccelerator ?: Accelerator.GPU) {
+      when (if (medGemma) Accelerator.CPU else model.currentAccelerator ?: Accelerator.GPU) {
         Accelerator.CPU -> Backend.CPU()
         Accelerator.GPU -> Backend.GPU()
         Accelerator.NPU -> Backend.NPU(nativeLibraryDir = context.applicationInfo.nativeLibraryDir)
@@ -227,7 +241,8 @@ object LlmChatModelHelper : LlmModelHelper {
         audioBackend = if (shouldEnableAudio) Backend.CPU() else null, // must be CPU for Gemma 3n
         maxNumTokens = maxTokens,
         cacheDir =
-          if (modelPath.startsWith("/data/local/tmp"))
+          if (medGemma) context.cacheDir.absolutePath
+          else if (modelPath.startsWith("/data/local/tmp"))
             context.getExternalFilesDir(null)?.absolutePath
           else null,
       )
@@ -269,6 +284,10 @@ object LlmChatModelHelper : LlmModelHelper {
       ExperimentalFlags.enableBenchmark = enableBenchmark
       ExperimentalFlags.enableSpeculativeDecoding = speculativeDecoding
       Log.d(TAG, "Speculative decoding enabled: $speculativeDecoding")
+      if (medGemma) {
+        Log.println(Log.INFO, "MedGemmaLocal",
+          "init engine=${BuildConfig.LITERT_LM_VERSION} backend=CPU context=$maxTokens image=$supportImage audio=$supportAudio")
+      }
       val engine = Engine(engineConfig)
       try {
         engine.initialize()
@@ -294,11 +313,18 @@ object LlmChatModelHelper : LlmModelHelper {
         )
       )
     } catch (e: Exception) {
-      val errorMsg = cleanUpMediapipeTaskErrorMessage(e.message ?: "Unknown error")
+      val errorMsg = if (medGemma) {
+        val detail = e.message.orEmpty()
+        val weights = detail.contains("weight", ignoreCase = true) || detail.contains("not found", ignoreCase = true)
+        val reason = if (weights) "weights" else "engine"
+        Log.println(Log.ERROR, "MedGemmaLocal", "init_failed reason=$reason")
+        context.getString(if (weights) R.string.medgemma_weights_error else R.string.medgemma_init_error)
+      } else cleanUpMediapipeTaskErrorMessage(e.message ?: "Unknown error")
       model.markInitializationFailed(errorMsg)
       metricsTracker.onModelInitialized()
       return errorMsg
     }
+    if (medGemma) Log.println(Log.INFO, "MedGemmaLocal", "init_ready backend=CPU")
     metricsTracker.onModelInitialized()
     return null
   }
@@ -639,15 +665,15 @@ object LlmChatModelHelper : LlmModelHelper {
               resultListener("", true, null)
             } else {
               // Engine error or crash: record ERROR status with error message.
-              Log.e(TAG, "onError", throwable)
+              Log.println(Log.ERROR, "MedGemmaLocal", "inference_failed stage=decode")
               if (!isEphemeral) {
                 val unused =
                   instance.metricsTracker?.endTurn(
                     statusCode = InferenceStatus.Code.ERROR,
-                    errorMessage = throwable.message ?: "Unknown error",
+                    errorMessage = "Decode failed",
                   )
               }
-              onError("Error: ${throwable.message}")
+              onError("Generation failed. Start a new chat or reduce the context length.")
             }
           }
         },
@@ -662,10 +688,11 @@ object LlmChatModelHelper : LlmModelHelper {
         val unused =
           instance.metricsTracker?.endTurn(
             statusCode = InferenceStatus.Code.ERROR,
-            errorMessage = e.message ?: "Unknown error",
+            errorMessage = "Input processing failed",
           )
       }
-      throw e
+      if (e is CancellationException) throw e
+      onError("Could not process this input. Retry with a shorter message or a smaller attachment.")
     }
   }
 }

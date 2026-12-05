@@ -2008,4 +2008,9 @@
   </plurals>
 
   <string name="model_import_default_display_name" translatable="true" description="Default display name pre-filled in the editable model name field of the import dialog when a model filename cannot be determined from the selected file or URL. [CHAR_LIMIT=40]">Imported model</string>
+  <string name="model_import_incomplete">The file is empty or incomplete. Download the complete model and import it again.</string>
+  <string name="model_import_storage">Cannot import the model. Select a readable local file and check free space for a second copy.</string>
+  <string name="medgemma_weights_error">Could not read the weights. Import the complete portable MedGemma 2 E4B file again. The Google Tensor bundle is for Pixel devices.</string>
+  <string name="medgemma_init_error">CPU initialization failed. Close other apps and retry with image and audio disabled or a smaller context.</string>
+  <string name="medgemma_runtime_error">The ARM64 runtime could not load. Reinstall the verified MedGemma Local APK.</string>
 </resources>

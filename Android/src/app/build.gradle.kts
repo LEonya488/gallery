@@ -14,6 +14,11 @@
  * limitations under the License.
  */
 
+import com.android.build.api.instrumentation.*
+import org.objectweb.asm.ClassVisitor
+import org.objectweb.asm.MethodVisitor
+import org.objectweb.asm.Opcodes
+import org.objectweb.asm.Type
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -47,6 +52,7 @@ android {
     manifestPlaceholders["applicationName"] = "com.google.ai.edge.gallery.GalleryApplication"
     manifestPlaceholders["appIcon"] = "@mipmap/ic_launcher"
 
+    buildConfigField("String", "LITERT_LM_VERSION", "\"${libs.versions.litertlm.get()}\"")
     buildConfigField("String", "FEEDBACK_API_KEY", "\"\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -167,11 +173,10 @@ protobuf {
   }
 }
 
-val debugRuntime = configurations.named("debugRuntimeClasspath")
 tasks.register("verifyLiteRtRuntime") {
   val target = layout.buildDirectory.file("verified-litertlm.aar")
   doLast {
-    val artifacts = debugRuntime.get().resolvedConfiguration.resolvedArtifacts
+    val artifacts = configurations.getByName("debugRuntimeClasspath").resolvedConfiguration.resolvedArtifacts
     val lm = artifacts.single {
       it.moduleVersion.id.group == "com.google.ai.edge.litertlm" && it.name == "litertlm-android"
     }
@@ -181,4 +186,36 @@ tasks.register("verifyLiteRtRuntime") {
     output.parentFile.mkdirs()
     lm.file.copyTo(output, overwrite = true)
   }
+}
+
+// Upstream Gallery logs include prompts, tool payloads and attachment paths. Drop its
+// general-purpose Log calls in the packaged app. Explicit Log.println diagnostics use
+// fixed events, runtime versions and numeric/Boolean configuration only.
+abstract class PrivateGalleryLogs : AsmClassVisitorFactory<InstrumentationParameters.None> {
+  override fun isInstrumentable(classData: ClassData) =
+    classData.className.startsWith("com.google.ai.edge.gallery.")
+
+  override fun createClassVisitor(classContext: ClassContext, nextClassVisitor: ClassVisitor): ClassVisitor =
+    object : ClassVisitor(Opcodes.ASM9, nextClassVisitor) {
+      override fun visitMethod(access: Int, name: String, descriptor: String, signature: String?,
+                               exceptions: Array<out String>?): MethodVisitor =
+        object : MethodVisitor(Opcodes.ASM9, super.visitMethod(access, name, descriptor, signature, exceptions)) {
+          override fun visitMethodInsn(opcode: Int, owner: String, name: String, descriptor: String, isInterface: Boolean) {
+            if (opcode == Opcodes.INVOKESTATIC && owner == "android/util/Log" &&
+                name in setOf("v", "d", "i", "w", "e", "wtf")) {
+              // The Android Log overloads take only reference arguments and return an int.
+              repeat(Type.getArgumentTypes(descriptor).size) { super.visitInsn(Opcodes.POP) }
+              super.visitInsn(Opcodes.ICONST_0)
+            } else if (opcode == Opcodes.INVOKEVIRTUAL && name == "printStackTrace" && descriptor == "()V") {
+              super.visitInsn(Opcodes.POP)
+            } else {
+              super.visitMethodInsn(opcode, owner, name, descriptor, isInterface)
+            }
+          }
+        }
+    }
+}
+
+androidComponents.onVariants { variant ->
+  variant.instrumentation.transformClassesWith(PrivateGalleryLogs::class.java, InstrumentationScope.PROJECT) {}
 }

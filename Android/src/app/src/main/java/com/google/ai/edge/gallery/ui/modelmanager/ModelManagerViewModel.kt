@@ -61,6 +61,8 @@ import com.google.ai.edge.gallery.data.ModelDownloadStatus
 import com.google.ai.edge.gallery.data.ModelDownloadStatusType
 import com.google.ai.edge.gallery.data.ModelDownloader
 import com.google.ai.edge.gallery.data.ModelSelectionTarget
+import com.google.ai.edge.gallery.data.LocalModelImport
+import com.google.ai.edge.gallery.data.DEFAULT_VISION_ACCELERATOR
 import com.google.ai.edge.gallery.data.ModelUtils
 import com.google.ai.edge.gallery.data.NetworkStateProvider
 import com.google.ai.edge.gallery.data.NumberSliderConfig
@@ -2737,7 +2739,6 @@ constructor(
     }
 
     val textInputHistory = dataStoreRepository.readTextInputHistory()
-    Log.d(TAG, "text input history: $textInputHistory")
 
     // Choices saved in this session take precedence, as their writes may still be pending.
     val lastMainModelByTaskId = savedLastMainModels + _uiState.value.lastMainModelByTaskId
@@ -2823,7 +2824,11 @@ constructor(
         supportAudio = llmSupportAudio,
         capabilities = capabilityToTaskTypes.keys.toList(),
         capabilityToTaskTypes = capabilityToTaskTypes,
-        backendSpec = BackendSpec(runtimeType = RuntimeType.LITERT_LM, accelerators = accelerators),
+        backendSpec = BackendSpec(
+          runtimeType = RuntimeType.LITERT_LM,
+          accelerators = accelerators,
+          visionAccelerator = if (LocalModelImport.isMedGemma(info.fileName)) Accelerator.CPU else DEFAULT_VISION_ACCELERATOR,
+        ),
       )
     model.preProcess()
 

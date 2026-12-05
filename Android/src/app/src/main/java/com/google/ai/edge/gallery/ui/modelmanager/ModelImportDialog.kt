@@ -72,6 +72,7 @@ import com.google.ai.edge.gallery.data.Config
 import com.google.ai.edge.gallery.data.ConfigKey
 import com.google.ai.edge.gallery.data.ConfigKeys
 import com.google.ai.edge.gallery.data.IMPORTS_DIR
+import com.google.ai.edge.gallery.data.LocalModelImport
 import com.google.ai.edge.gallery.data.ModelUtils
 import com.google.ai.edge.gallery.data.PreparedModelImport
 import com.google.ai.edge.gallery.huggingface.HuggingFaceApiClient
@@ -83,11 +84,9 @@ import com.google.ai.edge.gallery.ui.common.ensureValidFileName
 import com.google.ai.edge.gallery.ui.common.humanReadableSize
 import com.google.ai.edge.gallery.ui.common.isHttpOrHttps
 import java.io.File
-import java.io.FileOutputStream
+import java.io.EOFException
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLDecoder
-import java.nio.charset.StandardCharsets
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -160,7 +159,7 @@ fun ModelImportDialog(
   val importConfigs =
     remember(uri) {
       Config.createLlmImportConfigs(
-        accelerators = SUPPORTED_ACCELERATORS,
+        accelerators = if (LocalModelImport.isMedGemma(fileName)) listOf(Accelerator.CPU) else SUPPORTED_ACCELERATORS,
         isForTestOnly = ModelUtils.isImportedUrlForTestOnly(uri.toString()),
       )
     }
@@ -201,6 +200,10 @@ fun ModelImportDialog(
         }
         put(ConfigKeys.NAME.label, defaultDisplayName)
         put(ConfigKeys.MODEL_TYPE.label, "LLM")
+
+        if (LocalModelImport.isMedGemma(fileName)) {
+          put(ConfigKeys.DEFAULT_MAX_TOKENS.label, 4096f)
+        }
 
         for ((key, value) in defaultValues) {
           put(key.label, value)
@@ -318,7 +321,7 @@ fun ModelImportingDialog(
       fileName = info.fileName,
       fileSize = info.fileSize,
       uri = uri,
-      onDone = { onDone(info) },
+      onDone = { size -> onDone(info.toBuilder().setFileSize(size).build()) },
       onProgress = { progress = it },
       onError = {
         error = it
@@ -394,85 +397,39 @@ private fun importModel(
   fileName: String,
   fileSize: Long,
   uri: Uri,
-  onDone: () -> Unit,
+  onDone: (Long) -> Unit,
   onProgress: (Float) -> Unit,
   onError: (String) -> Unit,
 ) {
-  // TODO: handle error.
   coroutineScope.launch(Dispatchers.IO) {
-    // If it's a model from the web, we don't need to copy the file over.
     if (isHttpOrHttps(uri)) {
-      Log.d(TAG, "importing web model from $uri. File name: $fileName. File size: $fileSize")
-      // Simulate a quick progress animation to show the user it's being added
-      // for (i in 1..10) {
-      //   kotlinx.coroutines.delay(50)
-      //   onProgress(i.toFloat() / 10f)
-      // }
-      Log.d(TAG, "import done for web model")
-      withContext(Dispatchers.Main) { onDone() }
+      withContext(Dispatchers.Main) { onDone(fileSize) }
       return@launch
     }
 
-    // Get the last component of the uri path as the imported file name.
-    val decodedUri = URLDecoder.decode(uri.toString(), StandardCharsets.UTF_8.name())
-    Log.d(TAG, "importing model from $decodedUri. File name: $fileName. File size: $fileSize")
-
-    val modelsDir = getModelStorageDir(context)
-
-    // Create <models_dir>/imports if not exist.
-    val importsDir = File(modelsDir, IMPORTS_DIR)
-    if (!importsDir.exists()) {
-      importsDir.mkdirs()
-    }
-
-    // Import by copying the file over.
-    val inputStream = openSafeInputStream(context, uri)
-    if (inputStream == null) {
-      Log.e(TAG, "Failed to open input stream for $uri")
-      withContext(Dispatchers.Main) { onError(context.getString(R.string.failed_to_import)) }
-      return@launch
-    }
-
-    val outputFile = File(modelsDir, "$IMPORTS_DIR/$fileName")
-    try {
-      FileOutputStream(outputFile).use { outputStream ->
-        inputStream.use { stream ->
-          val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-          var bytesRead: Int
-          var lastSetProgressTs: Long = 0
-          var importedBytes = 0L
-          while (stream.read(buffer).also { bytesRead = it } != -1) {
-            ensureActive()
-            outputStream.write(buffer, 0, bytesRead)
-            importedBytes += bytesRead
-
-            // Report progress every 200 ms.
-            val curTs = System.currentTimeMillis()
-            if (curTs - lastSetProgressTs > 200) {
-              Log.d(TAG, "importing progress: $importedBytes, $fileSize")
-              lastSetProgressTs = curTs
-              if (fileSize != 0L) {
-                onProgress(importedBytes.toFloat() / fileSize.toFloat())
-              }
-            }
+    val dest = File(File(getModelStorageDir(context), IMPORTS_DIR), fileName)
+    val size = try {
+      openSafeInputStream(context, uri)?.use { stream ->
+        var lastUpdate = 0L
+        LocalModelImport.install(stream, dest, fileSize) { copied ->
+          ensureActive()
+          val now = android.os.SystemClock.elapsedRealtime()
+          if (fileSize > 0L && now - lastUpdate >= 200L) {
+            lastUpdate = now
+            onProgress((copied.toDouble() / fileSize).toFloat().coerceIn(0f, 1f))
           }
         }
-      }
+      } ?: throw java.io.IOException("Unreadable document")
     } catch (e: CancellationException) {
-      outputFile.delete()
       throw e
     } catch (e: Exception) {
-      Log.e(TAG, "Failed to import model", e)
-      outputFile.delete()
-      withContext(Dispatchers.Main) {
-        onError(e.message ?: context.getString(R.string.failed_to_import))
-      }
+      val message = if (e is EOFException) R.string.model_import_incomplete else R.string.model_import_storage
+      withContext(Dispatchers.Main) { onError(context.getString(message)) }
       return@launch
     }
-    Log.d(TAG, "import done")
     withContext(Dispatchers.Main) {
       onProgress(1f)
-      onDone()
+      onDone(size)
     }
   }
 }
@@ -490,16 +447,15 @@ private fun getFileSizeAndDisplayNameFromUri(context: Context, uri: Uri): Pair<L
       .query(uri, arrayOf(OpenableColumns.SIZE, OpenableColumns.DISPLAY_NAME), null, null, null)
       ?.use { cursor ->
         if (cursor.moveToFirst()) {
-          val sizeIndex = cursor.getColumnIndexOrThrow(OpenableColumns.SIZE)
-          fileSize = cursor.getLong(sizeIndex)
+          val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+          if (sizeIndex >= 0 && !cursor.isNull(sizeIndex)) fileSize = cursor.getLong(sizeIndex)
 
           val nameIndex = cursor.getColumnIndexOrThrow(OpenableColumns.DISPLAY_NAME)
           displayName = cursor.getString(nameIndex)
         }
       }
   } catch (e: Exception) {
-    e.printStackTrace()
-    return Pair(0L, "")
+    return Pair(0L, uri.lastPathSegment.orEmpty().substringAfterLast('/'))
   }
 
   return Pair(fileSize, displayName)
