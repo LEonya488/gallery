@@ -33,7 +33,8 @@ android {
   compileSdk { this.version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
-    applicationId = "com.google.aiedge.gallery"
+    applicationId = "org.medgemma.local"
+    ndk { abiFilters += "arm64-v8a" }
     minSdk = 31
     targetSdk = 37
     versionCode = 56
@@ -66,7 +67,12 @@ android {
     compose = true
     buildConfig = true
   }
-  packaging { jniLibs { pickFirsts.add("**/liblitertlm_jni.so") } }
+  packaging {
+    jniLibs {
+      pickFirsts.add("**/liblitertlm_jni.so")
+      keepDebugSymbols.add("**/liblitertlm_jni.so")
+    }
+  }
 }
 
 kotlin {
@@ -158,5 +164,21 @@ protobuf {
         create("kotlin") { option("lite") }
       }
     }
+  }
+}
+
+val debugRuntime = configurations.named("debugRuntimeClasspath")
+tasks.register("verifyLiteRtRuntime") {
+  val target = layout.buildDirectory.file("verified-litertlm.aar")
+  doLast {
+    val artifacts = debugRuntime.get().resolvedConfiguration.resolvedArtifacts
+    val lm = artifacts.single {
+      it.moduleVersion.id.group == "com.google.ai.edge.litertlm" && it.name == "litertlm-android"
+    }
+    check(lm.moduleVersion.id.version == "0.20.1") { "Unexpected runtime: ${lm.moduleVersion.id}" }
+    println("Resolved ${lm.moduleVersion.id}")
+    val output = target.get().asFile
+    output.parentFile.mkdirs()
+    lm.file.copyTo(output, overwrite = true)
   }
 }
