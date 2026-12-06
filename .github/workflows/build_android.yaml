@@ -47,7 +47,16 @@ jobs:
           python3 verify_apk.py dist/MedGemma-Local.apk app/build/verified-litertlm.aar
           cd dist
           sha256sum MedGemma-Local.apk | tee MedGemma-Local.apk.sha256
-          cat MedGemma-Local.apk.sha256 >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "Commit: \`$GITHUB_SHA\`"
+            echo
+            echo "Verified Android LiteRT-LM 0.20.1 (Google Maven), arm64-v8a."
+            echo
+            echo 'SHA-256'
+            echo '~~~'
+            cat MedGemma-Local.apk.sha256
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: MedGemma-Local
