@@ -33,7 +33,10 @@ jobs:
       - name: Install Android SDK
         run: sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0' 'platform-tools'
       - name: Verify runtime, run unit tests and assemble signed debug APK
-        run: ./gradlew --max-workers=2 :app:verifyLiteRtRuntime :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+        run: >
+          ./gradlew --max-workers=1 -Pkotlin.compiler.execution.strategy=in-process
+          '-Dorg.gradle.jvmargs=-Xmx3400m -XX:ActiveProcessorCount=3 -Dfile.encoding=UTF-8'
+          :app:verifyLiteRtRuntime :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Inspect APK and calculate SHA-256
         run: |
           mkdir -p dist
