@@ -16,7 +16,6 @@
 -->
 
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.google.ai.edge.gallery"
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
@@ -190,7 +189,7 @@
             android:exported="false"
             android:launchMode="singleTop"
             android:requiredDisplayCategory="android.hardware.display.category.XR_PROJECTED"
-            android:taskAffinity="com.google.ai.edge.gallery.glasses"
+            android:taskAffinity="${applicationId}.glasses"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
         <uses-native-library android:name="libvndksupport.so" android:required="false"/>
         <uses-native-library android:name="libOpenCL.so" android:required="false"/>
