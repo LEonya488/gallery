@@ -46,6 +46,9 @@ jobs:
           "${ANDROID_HOME}/build-tools/36.0.0/aapt" dump badging dist/MedGemma-Local.apk > dist/badging.txt
           "${ANDROID_HOME}/build-tools/36.0.0/aapt" dump permissions dist/MedGemma-Local.apk > dist/permissions.txt
           python3 verify_apk.py dist/MedGemma-Local.apk app/build/verified-litertlm.aar
+          cp ../../LICENSE dist/Gallery-LICENSE.txt
+          unzip -p app/build/verified-litertlm.aar LICENSE > dist/LiteRT-LM-LICENSE.txt
+          unzip -p app/build/verified-litertlm.aar THIRD_PARTY_NOTICE.txt > dist/LiteRT-LM-THIRD-PARTY-NOTICES.txt
           cd dist
           sha256sum MedGemma-Local.apk | tee MedGemma-Local.apk.sha256
           {
@@ -64,5 +67,8 @@ jobs:
           path: |
             Android/src/dist/MedGemma-Local.apk
             Android/src/dist/MedGemma-Local.apk.sha256
+            Android/src/dist/Gallery-LICENSE.txt
+            Android/src/dist/LiteRT-LM-LICENSE.txt
+            Android/src/dist/LiteRT-LM-THIRD-PARTY-NOTICES.txt
           if-no-files-found: error
           compression-level: 0
