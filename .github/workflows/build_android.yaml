@@ -28,10 +28,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
-      - uses: android-actions/setup-android@v3
       - uses: gradle/actions/setup-gradle@v4
       - name: Install Android SDK
-        run: sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0' 'platform-tools'
+        run: |
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-37.0' 'build-tools;36.0.0'
       - name: Verify runtime, run unit tests and assemble signed debug APK
         run: >
           ./gradlew --max-workers=1 -Pkotlin.compiler.execution.strategy=in-process
@@ -41,6 +41,7 @@ jobs:
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/debug/app-debug.apk dist/MedGemma-Local.apk
+          "${ANDROID_HOME}/build-tools/36.0.0/zipalign" -c -P 16 4 dist/MedGemma-Local.apk
           "${ANDROID_HOME}/build-tools/36.0.0/apksigner" verify --verbose --print-certs dist/MedGemma-Local.apk
           "${ANDROID_HOME}/build-tools/36.0.0/aapt" dump badging dist/MedGemma-Local.apk > dist/badging.txt
           "${ANDROID_HOME}/build-tools/36.0.0/aapt" dump permissions dist/MedGemma-Local.apk > dist/permissions.txt
